@@ -1,5 +1,5 @@
-/* uLisp ARM Release 4.9a - www.ulisp.com
-   David Johnson-Davies - www.technoblogy.com - 2nd March 2026
+/* uLisp ARM Release 4.9b - www.ulisp.com
+   David Johnson-Davies - www.technoblogy.com - 7th October 2026
    
    Licensed under the MIT license: https://opensource.org/licenses/MIT
 */
@@ -130,10 +130,10 @@ const char LispLibrary[] = "";
   #define WORKSPACESIZE (20480-SDSIZE)    /* Objects (8*bytes) */
   #define DATAFLASH
   #define FLASHSIZE 2048000               /* 2 MBytes */
+  #define EXTERNAL_FLASH_USE_QSPI
   #define CODESIZE 256                    /* Bytes */
   #define STACKDIFF 400
   #define CPU_ATSAMD51
-  #define EXTERNAL_FLASH_USE_QSPI
   #if defined(gfxsupport)
     #include <TFT_eSPI.h> // Hardware-specific library
     TFT_eSPI tft = TFT_eSPI();
@@ -210,6 +210,26 @@ const char LispLibrary[] = "";
     #include <Adafruit_ST7789.h>
     Adafruit_ST7789 tft = Adafruit_ST7789(&SPI1, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
   #endif
+
+// nRF54 boards ***************************************************************
+
+#elif defined(ARDUINO_XIAO_NRF54L15_CLEAN)
+  #define WORKSPACESIZE 11000              /* Objects (8*bytes) */
+  #include <EEPROM.h>
+  #define EEPROMFLASH
+  #define FLASHSIZE 1024                   /* Bytes */
+  #define CODESIZE 128                     /* Bytes */
+  #define STACKDIFF 320
+  #define CPU_NRF54
+
+#elif defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
+  #define WORKSPACESIZE 48000              /* Objects (8*bytes) */
+  #define DATAFLASH
+  #define FLASHSIZE 8192000                /* 8 MBytes */
+  #define EXTERNAL_FLASH_USE_QSPI
+  #define CODESIZE 128                     /* Bytes */
+  #define STACKDIFF 320
+  #define CPU_NRF54
 
 // MAX32620 boards ***************************************************************
 
@@ -1098,7 +1118,8 @@ uint32_t FSRead32 (File file) {
 #define READDATA      0x03
 #define WRITEENABLE   0x06
 #define BLOCK64K      0xD8
-#define READID        0x90
+#define RDID          0x9F
+#define RELPOWERDOWN  0xAB
 
 // Arduino pins used for dataflash
 #if defined(ARDUINO_ITSYBITSY_M0) || defined(ARDUINO_SAMD_FEATHER_M0_EXPRESS)
@@ -1144,19 +1165,30 @@ void FlashWriteEnable () {
   digitalWrite(ssel, 1);
 }
 
+void FlashWake () {
+  digitalWrite(ssel, 0);
+  FlashWrite(RELPOWERDOWN);
+  digitalWrite(ssel, 1);
+  delay(1);
+}
+
 bool FlashCheck () {
-  uint8_t devID;
+  uint8_t manufacturer, memoryType, density;
   digitalWrite(ssel, HIGH); pinMode(ssel, OUTPUT);
   pinMode(sck, OUTPUT);
   pinMode(mosi, OUTPUT);
   pinMode(miso, INPUT);
   digitalWrite(sck, LOW); digitalWrite(mosi, HIGH);
+  FlashWake();
   digitalWrite(ssel, LOW);
-  FlashWrite(READID);
-  for (uint8_t i=0; i<4; i++) FlashReadByte();
-  devID = FlashReadByte();
+  FlashWrite(RDID);
+  manufacturer = FlashReadByte();
+  memoryType   = FlashReadByte();
+  density      = FlashReadByte();
   digitalWrite(ssel, HIGH);
-  return (devID >= 0x14 && devID <= 0x17); // true = found correct device
+  return
+    (manufacturer == 0xEF && density >= 0x14 && density <= 0x17) // Winbond
+    || (manufacturer == 0x85 && memoryType == 0x20 && density == 0x17); // Puya 8Mbyte
 }
 
 void FlashBeginWrite (uint32_t *addr, uint32_t bytes) {
@@ -2920,7 +2952,8 @@ enum stream { SERIALSTREAM, I2CSTREAM, SPISTREAM, SDSTREAM, WIFISTREAM, STRINGST
   || defined(ARDUINO_ADAFRUIT_QTPY_RP2040) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) \
   || defined(ARDUINO_RASPBERRY_PI_PICO_2) || defined(ARDUINO_RASPBERRY_PI_PICO_2W) \
   || defined(ARDUINO_PIMORONI_PICO_PLUS_2) || defined(ARDUINO_GRAND_CENTRAL_M4) \
-  || defined(ARDUINO_NRF52840_CIRCUITPLAY)
+  || defined(ARDUINO_NRF52840_CIRCUITPLAY) || defined(ARDUINO_XIAO_NRF54L15_CLEAN) \
+  || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
 #define ULISP_HOWMANYI2C 2
 #endif
 #if defined(ARDUINO_SAM_DUE) || defined(ARDUINO_TEENSY40) || defined(ARDUINO_TEENSY41)
@@ -3214,129 +3247,79 @@ gfun_t gstreamfun (object *args) {
   return gfun;
 }
 
-// Check pins - these are board-specific not processor-specific
+// Check pins
 
-void checkanalogread (int pin) {
-#if defined(ARDUINO_SAM_DUE)
-  if (!(pin>=54 && pin<=65)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SAMD_MKRZERO)
-  if (!(pin>=15 && pin<=21)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_ITSYBITSY_M0)
-  if (!(pin>=14 && pin<=25)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_GEMMA_M0)
-  if (!(pin>=8 && pin<=10)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_PIXELTRINKEY_M0)
-  if (!(pin==0)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_QTPY_M0)
-  if (!((pin>=0 && pin<=3) || (pin>=6 && pin<=10))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SEEED_XIAO_M0)
-  if (!(pin>=0 && pin<=10)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_METRO_M4)
-  if (!(pin>=14 && pin<=21)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_ITSYBITSY_M4) || defined(ARDUINO_FEATHER_M4)
-  if (!(pin>=14 && pin<=20)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_PYBADGE_M4) || defined(ARDUINO_PYPORTAL_M4)
-  if (!(pin>=14 && pin<=23)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_PYGAMER_M4)
-  if (!(pin>=14 && pin<=25)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_WIO_TERMINAL)
-  if (!((pin>=0 && pin<=8))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_GRAND_CENTRAL_M4)
-  if (!((pin>=67 && pin<=74) || (pin>=54 && pin<=61))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_BBC_MICROBIT) || defined(ARDUINO_SINOBIT)
-  if (!((pin>=0 && pin<=4) || pin==10)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_BBC_MICROBIT_V2)
-  if (!((pin>=0 && pin<=4) || pin==10 || pin==29)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_CALLIOPE_MINI)
-  if (!(pin==1 || pin==2 || (pin>=4 && pin<=6) || pin==21)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_ITSYBITSY)
-  if (!(pin>=14 && pin<=20)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_Seeed_XIAO_nRF52840) || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense)
-  if (!(pin>=0 && pin<=5)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_CLUE)
-  if (!((pin>=0 && pin<=4) || pin==10 || pin==12 || pin==16)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_CIRCUITPLAY)
-  if (!(pin==0 || (pin>=2 && pin<=3) || pin==6 || (pin>=9 && pin<=10) || (pin>=22 && pin<=23))) error(invalidpin, number(pin));
-#elif defined(MAX32620)
-  if (!(pin>=49 && pin<=52)) error(invalidpin, number(pin));
+bool isAnalogReadPin (int pin) {
+#if defined(ARDUINO_ARCH_SAMD)
+  if (pin < 0 || pin >= (int)PINS_COUNT) return false;
+  return g_APinDescription[pin].ulADCChannelNumber != No_ADC_Channel;
+  
+#elif defined(ARDUINO_ARCH_RP2040)
+  return pin >= __FIRSTANALOGGPIO && pin <= __GPIOCNT;
+  
+#elif defined(CPU_NRF51822)
+  if (pin < 0 || pin >= PINS_COUNT) return false;
+  uint32_t p = g_ADigitalPinMap[pin];
+  return p>=1 && p<=6;
+  
+#elif defined(CPU_NRF52833) || defined(CPU_NRF52840)
+  if (pin < 0 || pin >= PINS_COUNT) return false;
+  uint32_t p = g_ADigitalPinMap[pin];
+  return (p>=2 && p<=5) || (p>=28 && p<=31);
+  
+#elif defined(ARDUINO_XIAO_NRF54L15_CLEAN) || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
+  return pinToSaadcChannel(pin) != -1;
+  
 #elif defined(ARDUINO_TEENSY40)
-  if (!((pin>=14 && pin<=27))) error(invalidpin, number(pin));
+  return pin>=14 && pin<=27;
 #elif defined(ARDUINO_TEENSY41)
-  if (!((pin>=14 && pin<=27) || (pin>=38 && pin<=41))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_RASPBERRY_PI_PICO) || defined(ARDUINO_RASPBERRY_PI_PICO_W) \
-  || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040_ADALOGGER) \
-  || defined(ARDUINO_ADAFRUIT_QTPY_RP2040) || defined(ARDUINO_SEEED_XIAO_RP2040) \
-  || defined(ARDUINO_RASPBERRY_PI_PICO_2) || defined(ARDUINO_RASPBERRY_PI_PICO_2W) \
-  || defined(ARDUINO_PIMORONI_PICO_PLUS_2) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2350_HSTX)
-  if (!(pin>=26 && pin<=29)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350)
-  if (!(pin>=40 && pin<=45)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_MINIMA) || defined(ARDUINO_UNOWIFIR4)
-  if (!((pin>=14 && pin<=21))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SAMD_ZERO) // Put last
-  if (!(pin>=14 && pin<=19)) error(invalidpin, number(pin));
+  return (pin>=14 && pin<=27) || (pin>=38 && pin<=41);
+  
+#elif defined(MAX32620)
+  return pin>=49 && pin<=52;
+
+#elif defined(CPU_RA4M1)
+  return pin>=14 && pin<=21;
 #else
-  (void) pin;
+  return true;
 #endif
 }
 
-void checkanalogwrite (int pin) {
-#if defined(ARDUINO_SAM_DUE)
-  if (!((pin>=2 && pin<=13) || pin==66 || pin==67)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SAMD_MKRZERO)
-  if (!((pin>=0 && pin<=8) || pin==10 || pin==18 || pin==19)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_ITSYBITSY_M0)
-  if (!((pin>=3 && pin<=6) || (pin>=8 && pin<=13) || (pin>=15 && pin<=16) || (pin>=22 && pin<=25))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_GEMMA_M0)
-  if (!(pin==0 || pin==2 || pin==9 || pin==10)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_QTPY_M0)
-  if (!(pin==0 || (pin>=2 && pin<=10))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SEEED_XIAO_M0)
-  if (!(pin>=0 && pin<=10)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_METRO_M4)
-  if (!(pin>=0 && pin<=15)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_ITSYBITSY_M4)
-  if (!(pin==0 || pin==1 || pin==4 || pin==5 || pin==7 || (pin>=9 && pin<=15) || pin==21 || pin==22)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_FEATHER_M4)
-  if (!(pin==0 || pin==1 || (pin>=4 && pin<=6) || (pin>=9 && pin<=13) || pin==14 || pin==15 || pin==17 || pin==21 || pin==22)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_PYBADGE_M4)
-  if (!(pin==4 || pin==7 || pin==9 || (pin>=12 && pin<=13) || (pin>=24 && pin<=25) || (pin>=46 && pin<=47))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_PYGAMER_M4)
-  if (!(pin==4 || pin==7 || pin==9 || (pin>=12 && pin<=13) || (pin>=26 && pin<=27) || (pin>=46 && pin<=47))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_WIO_TERMINAL)
-  if (!((pin>=0 && pin<=2) || pin==6 || pin==8 || (pin>=12 && pin<=20) || pin==24)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_GRAND_CENTRAL_M4)
-  if (!((pin>=2 && pin<=9) || pin==11 || (pin>=13 && pin<=45) || pin==48 || (pin>=50 && pin<=53) || pin==58 || pin==61 || pin==68 || pin==69)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_BBC_MICROBIT) || defined(ARDUINO_BBC_MICROBIT_V2) || defined(ARDUINO_SINOBIT)
-  if (!(pin>=0 && pin<=32)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_CALLIOPE_MINI)
-  if (!(pin>=0 && pin<=30)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_ITSYBITSY)
-  if (!(pin>=0 && pin<=25)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_CLUE)
-  if (!(pin>=0 && pin<=46)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_NRF52840_CIRCUITPLAY)
-  if (!(pin>=0 && pin<=35)) error(invalidpin, number(pin));
+void checkanalogread(int pin) {
+  if (!isAnalogReadPin(pin)) error(invalidpin, number(pin));
+}
+
+bool isAnalogWritePin (int pin) {
+#if defined(ARDUINO_ARCH_SAMD)
+    if (pin < 0 || pin >= (int)PINS_COUNT) return false;
+    const PinDescription &p = g_APinDescription[pin];
+    if (p.ulPinAttribute & PIN_ATTR_ANALOG) return p.ulADCChannelNumber == DAC_Channel0;
+    else return digitalPinHasPWM(pin);
+    
+#elif defined(ARDUINO_ARCH_RP2040)
+  return pin >= 0 && pin < __GPIOCNT;
+  
+#elif defined(CPU_NRF51822) || defined(CPU_NRF52833) || defined(CPU_NRF52840)
+  return pin >= 0 && pin < PINS_COUNT && digitalPinHasPWM(pin);
+
+#elif defined(ARDUINO_XIAO_NRF54L15_CLEAN) || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
+  return digitalPinHasPWM(pin);
+  
+#elif defined(ARDUINO_TEENSY40) || defined(ARDUINO_TEENSY41)
+ return digitalPinHasPWM(pin);
+
 #elif defined(MAX32620)
-  if (!((pin>=20 && pin<=29) || pin==32 || (pin>=40 && pin<=48))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_TEENSY40)
-  if (!((pin>=0 && pin<=15) || (pin>=18 && pin<=19) || (pin>=22 && pin<=25) || (pin>=28 && pin<=29) || (pin>=33 && pin<=39))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_TEENSY41)
-  if (!((pin>=0 && pin<=15) || (pin>=18 && pin<=19) || (pin>=22 && pin<=25) || (pin>=28 && pin<=29) || pin==33 || (pin>=36 && pin<=37))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_RASPBERRY_PI_PICO) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) \
-  || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040_ADALOGGER) || defined(ARDUINO_ADAFRUIT_QTPY_RP2040) \
-  || defined(ARDUINO_SEEED_XIAO_RP2040) || defined(ARDUINO_RASPBERRY_PI_PICO_2) \
-  || defined(ARDUINO_PIMORONI_PICO_PLUS_2) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2350_HSTX)
-  if (!(pin>=0 && pin<=29)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_RASPBERRY_PI_PICO_W) || defined(ARDUINO_RASPBERRY_PI_PICO_2W)
-  if (!((pin>=0 && pin<=29) || pin == 32)) error(invalidpin, number(pin));
-#elif defined(ARDUINO_MINIMA) || defined(ARDUINO_UNOWIFIR4)
-  if (!((pin>=0 && pin<=21))) error(invalidpin, number(pin));
-#elif defined(ARDUINO_SAMD_ZERO) // Put last
-  if (!((pin>=3 && pin<=6) || (pin>=8 && pin<=13) || pin==14)) error(invalidpin, number(pin));
+  return (pin>=20 && pin<=29) || pin==32 || (pin>=40 && pin<=48);
+
+#elif defined(CPU_RA4M1)
+  return pin>=0 && pin<=21;
 #else
-  (void) pin;
+  return true;
 #endif
+}
+
+void checkanalogwrite(int pin) {
+  if (!isAnalogWritePin(pin)) error(invalidpin, number(pin));
 }
 
 // Note
@@ -6374,7 +6357,8 @@ object *fn_analogreference (object *args, object *env) {
    || defined(ARDUINO_RASPBERRY_PI_PICO_2) || defined(ARDUINO_RASPBERRY_PI_PICO_2W) \
    || defined(ARDUINO_PIMORONI_PICO_PLUS_2) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2350_HSTX) \
    || defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350) || defined(ARDUINO_PIMORONI_TINY2350) \
-   || defined(ARDUINO_NANO_MATTER) || defined(ARDUINO_XIAO_MG24)
+   || defined(ARDUINO_NANO_MATTER) || defined(ARDUINO_XIAO_MG24) \
+   || defined(ARDUINO_XIAO_NRF54L15_CLEAN) || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
   error2("not supported");
   #else
   analogReference((eAnalogReference)checkkeyword(arg));
@@ -8450,6 +8434,12 @@ const tbl_entry_t lookup_table[] = {
   { ":p1-dir", (fn_ptr_type)&NRF_P1->DIR, REGISTER, NULL },
   { ":p1-dirset", (fn_ptr_type)&NRF_P1->DIRSET, REGISTER, NULL },
   { ":p1-dirclr", (fn_ptr_type)&NRF_P1->DIRCLR, REGISTER, NULL },
+#elif defined(CPU_NRF54)
+  { ":input", (fn_ptr_type)INPUT, PINMODE, NULL },
+  { ":input-pullup", (fn_ptr_type)INPUT_PULLUP, PINMODE, NULL },
+  { ":input-pulldown", (fn_ptr_type)INPUT_PULLDOWN, PINMODE, NULL },
+  { ":output", (fn_ptr_type)OUTPUT, PINMODE, NULL },
+  { ":ar-default", (fn_ptr_type)AR_DEFAULT, ANALOGREFERENCE, NULL },
 #elif defined(CPU_iMXRT1062)
   { ":input", (fn_ptr_type)INPUT, PINMODE, NULL },
   { ":input-pullup", (fn_ptr_type)INPUT_PULLUP, PINMODE, NULL },
@@ -9293,10 +9283,11 @@ void processkey (char c) {
 }
 #endif
 
+/*
+  gserial_flush - flushes any characters left in the buffer
+*/
 void gserial_flush () {
-  #if defined (serialmonitor)
   Serial.flush();
-  #endif
   #if defined(lineeditor)
   KybdAvailable = 0;
   WritePtr = 0;
@@ -9575,7 +9566,7 @@ void setup () {
   initenv();
   initsleep();
   initgfx();
-  pfstring(PSTR("uLisp 4.9a "), pserial); pln(pserial);
+  pfstring(PSTR("uLisp 4.9b "), pserial); pln(pserial);
 }
 
 // Read/Evaluate/Print loop
