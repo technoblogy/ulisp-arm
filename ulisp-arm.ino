@@ -1,5 +1,5 @@
-/* uLisp ARM Release 4.9b - www.ulisp.com
-   David Johnson-Davies - www.technoblogy.com - 7th October 2026
+/* uLisp ARM Release 4.9c - www.ulisp.com
+   David Johnson-Davies - www.technoblogy.com - 1st December 2026
    
    Licensed under the MIT license: https://opensource.org/licenses/MIT
 */
@@ -190,7 +190,8 @@ const char LispLibrary[] = "";
   #define CPU_NRF52833
   
 #elif defined(ARDUINO_NRF52840_ITSYBITSY) || defined(ARDUINO_Seeed_XIAO_nRF52840) \
-  || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense) || defined(ARDUINO_NRF52840_CIRCUITPLAY)
+  || defined(ARDUINO_Seeed_XIAO_nRF52840_Plus) || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense) \
+  || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense_Plus) || defined(ARDUINO_NRF52840_CIRCUITPLAY)
   #define WORKSPACESIZE (21120-SDSIZE)    /* Objects (8*bytes) */
   #define DATAFLASH
   #define FLASHSIZE 2048000               /* 2 MBytes */
@@ -434,6 +435,42 @@ const char LispLibrary[] = "";
   #define eAnalogReference ar_aref
   #define CPU_RA4M1
   #define SDCARD_SS_PIN 10
+
+// MG24 boards ***************************************************************
+
+#elif defined(ARDUINO_NANO_MATTER)
+  #if defined(ARDUINO_MATTER)             /* Matter Protocol stack uses more RAM */
+  #define WORKSPACESIZE (6800-SDSIZE)     /* Objects (8*bytes) */
+  #else
+  #define WORKSPACESIZE (22000-SDSIZE)    /* Objects (8*bytes) */
+  #endif
+  #include <strings.h>
+  #include <EEPROM.h>
+  #define EEPROMFLASH
+  #define FLASHSIZE 10240                 /* Bytes */
+  #include <em_ramfunc.h>
+  #define CODESIZE 256                    /* Bytes */
+  #define STACKDIFF 320
+  #undef RAMFUNC
+  #define RAMFUNC SL_RAMFUNC_DECLARATOR
+  #define CPU_MG24
+
+#elif defined(ARDUINO_XIAO_MG24)
+  #if defined(ARDUINO_MATTER)             /* Matter Protocol stack uses more RAM */
+  #define WORKSPACESIZE (7250-SDSIZE)     /* Objects (8*bytes) */
+  #else
+  #define WORKSPACESIZE (22000-SDSIZE)    /* Objects (8*bytes) */
+  #endif
+  #include <strings.h>
+  #include <EEPROM.h>
+  #define EEPROMFLASH
+  #define FLASHSIZE 10240                 /* Bytes */
+  #include <em_ramfunc.h>
+  #define CODESIZE 256                    /* Bytes */
+  #define STACKDIFF 320
+  #undef RAMFUNC
+  #define RAMFUNC SL_RAMFUNC_DECLARATOR
+  #define CPU_MG24
 
 #else
 #error "Board not supported!"
@@ -2589,8 +2626,10 @@ enum stream { SERIALSTREAM, I2CSTREAM, SPISTREAM, SDSTREAM, WIFISTREAM, STRINGST
   || defined(ARDUINO_ADAFRUIT_QTPY_RP2040) || defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) \
   || defined(ARDUINO_RASPBERRY_PI_PICO_2) || defined(ARDUINO_RASPBERRY_PI_PICO_2W) \
   || defined(ARDUINO_PIMORONI_PICO_PLUS_2) || defined(ARDUINO_GRAND_CENTRAL_M4) \
-  || defined(ARDUINO_NRF52840_CIRCUITPLAY) || defined(ARDUINO_XIAO_NRF54L15_CLEAN) \
-  || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN)
+  || defined(ARDUINO_NRF52840_CIRCUITPLAY) || defined(ARDUINO_Seeed_XIAO_nRF52840) \
+  || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense) || defined(ARDUINO_Seeed_XIAO_nRF52840_Plus) \
+  || defined(ARDUINO_Seeed_XIAO_nRF52840_Sense_Plus) || defined(ARDUINO_XIAO_NRF54L15_CLEAN) \
+  || defined(ARDUINO_XIAO_NRF54LM20A_CLEAN) || defined(ARDUINO_NANO_MATTER) || defined(ARDUINO_XIAO_MG24)
 #define ULISP_HOWMANYI2C 2
 #endif
 #if defined(ARDUINO_SAM_DUE) || defined(ARDUINO_TEENSY40) || defined(ARDUINO_TEENSY41)
@@ -2909,6 +2948,9 @@ bool isAnalogReadPin (int pin) {
 
 #elif defined(CPU_RA4M1)
   return pin>=14 && pin<=21;
+
+#elif defined(CPU_MG24)  
+  return (pin>=0 && pin<=21) || pin==24;
 #else
   return true;
 #endif
@@ -2942,6 +2984,9 @@ bool isAnalogWritePin (int pin) {
 
 #elif defined(CPU_RA4M1)
   return pin>=0 && pin<=21;
+
+#elif defined(CPU_MG24)  
+  return pin >= 0 && pin < (int)getPinCount();
 #else
   return true;
 #endif
@@ -7090,6 +7135,15 @@ const tbl_entry_t lookup_table[] = {
   { ":ar-default", (fn_ptr_type)AR_DEFAULT, ANALOGREFERENCE, NULL },
   { ":ar-internal", (fn_ptr_type)AR_INTERNAL, ANALOGREFERENCE, NULL },
   { ":ar-external", (fn_ptr_type)AR_EXTERNAL, ANALOGREFERENCE, NULL },
+#elif defined(CPU_MG24)
+  { ":input", (fn_ptr_type)INPUT, PINMODE, NULL },
+  { ":input-pullup", (fn_ptr_type)INPUT_PULLUP, PINMODE, NULL },
+  { ":output", (fn_ptr_type)OUTPUT, PINMODE, NULL },
+  { ":ar-internal1v2", (fn_ptr_type)AR_INTERNAL1V2, ANALOGREFERENCE, NULL },
+  { ":ar-external-1v25", (fn_ptr_type)AR_EXTERNAL_1V25, ANALOGREFERENCE, NULL },
+  { ":ar-vdd", (fn_ptr_type)AR_VDD, ANALOGREFERENCE, NULL },
+  { ":ar-08vdd", (fn_ptr_type)AR_08VDD, ANALOGREFERENCE, NULL },
+  { ":ar-max", (fn_ptr_type)AR_MAX, ANALOGREFERENCE, NULL },
 #endif
 };
 
@@ -8030,7 +8084,7 @@ void setup () {
   initenv();
   initsleep();
   initgfx();
-  pfstring(PSTR("uLisp 4.9b "), pserial); pln(pserial);
+  pfstring(PSTR("uLisp 4.9c "), pserial); pln(pserial);
 }
 
 // Read/Evaluate/Print loop
